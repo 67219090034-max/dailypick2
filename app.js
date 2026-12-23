@@ -61,7 +61,15 @@ const EXERCISES = [
   { id: 'plank', name: 'Plank', met: 3.8, cat: 'strength' },
   { id: 'yoga', name: 'โยคะ', met: 2.5, cat: 'flex' },
 ];
-function exOf(id) { return EXERCISES.find(e => e.id === id) || { id, name: id, met: 3, cat: 'aerobic' }; }
+function exOf(id) {
+  const ex = EXERCISES.find(e => e.id === id);
+  if (ex) return ex;
+  if (String(id).startsWith('lib:')) {     // ท่าจากคลัง: ค่า MET ตามสูตรของท่านั้น
+    const key = id.slice(4), fam = CAM_LIB.get(key), f = CAM_FAMILY[fam];
+    return { id, name: (state.libNames || {})[key] || libIdName(key), met: f && f.met || 3, cat: fam === 'still' ? 'flex' : fam === 'jump' || fam === 'burpee' || fam === 'punch' ? 'aerobic' : 'strength' };
+  }
+  return { id, name: id, met: 3, cat: 'aerobic' };
+}
 
 
 // ค่าสถานะ 4 ด้าน: คำนวณจากหน่วยทางการแพทย์ แล้วแปลงเป็นแต้มแบบเกม (ค่าเริ่มต้น 10)
@@ -144,6 +152,8 @@ function emptyState() {
     timer: null,                   // ตัวจับเวลาที่กำลังเดิน { exId, start, acc, running }
     bodyConsent: false,            // ยินยอมให้เก็บภาพร่างกายในเครื่อง
     xp: 0,                         // XP สะสมทั้งหมด
+    hand: [],                      // ท่าที่กดนับเอง { date, exId, reps } เก็บเป็นประวัติ ไม่ได้ XP
+    libNames: {},                  // ชื่อท่าจากคลังที่เคยฝึก { รหัสท่า: ชื่อ }
     claimed: {},                   // { 'd:2026-11-02:d1': true, 'w:2026-10-27:w1': true }
     gold: 0,                       // เงินในเกม ได้ครึ่งหนึ่งของ XP
     owned: [],                     // ของตกแต่งที่ซื้อแล้ว (ฉายา ธีม กรอบ)
@@ -156,7 +166,7 @@ function emptyState() {
   };
 }
 function defaultSettings() {
-  return { fxOn: true, fxInterval: 30, noMotion: false, camFacing: 'user', skeleton: true, skin: 'aurora', sfx: true };
+  return { fxOn: true, fxInterval: 30, noMotion: false, camFacing: 'user', skeleton: true, camModel: 'full', skin: 'aurora', sfx: true };
 }
 
 // ทำให้ข้อมูลอยู่ในรูปที่โค้ดคาดไว้เสมอ (ใช้ตอนโหลดจากเครื่อง และตอนนำเข้าไฟล์สำรอง)
@@ -165,8 +175,8 @@ const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
 const finiteOr = (x, d) => (typeof x === 'number' && isFinite(x) ? x : d);
 function normalizeState(raw) {
   const st = Object.assign(emptyState(), isObj(raw) ? raw : {});
-  for (const k of ['custom', 'picks', 'workouts', 'foods', 'owned', 'purchases', 'trials']) if (!Array.isArray(st[k])) st[k] = [];
-  for (const k of ['claimed', 'planProgress']) if (!isObj(st[k])) st[k] = {};
+  for (const k of ['custom', 'picks', 'workouts', 'foods', 'owned', 'purchases', 'trials', 'hand']) if (!Array.isArray(st[k])) st[k] = [];
+  for (const k of ['claimed', 'planProgress', 'libNames']) if (!isObj(st[k])) st[k] = {};
   if (st.achv != null && !isObj(st.achv)) st.achv = {};
   st.settings = Object.assign(defaultSettings(), isObj(st.settings) ? st.settings : {});
   st.workouts = st.workouts.filter(w => isObj(w) && isDayKey(w.date) && typeof w.exId === 'string')
@@ -175,6 +185,8 @@ function normalizeState(raw) {
   st.purchases = st.purchases.filter(r => isObj(r) && isDayKey(r.date)).map(r => Object.assign(r, { name: String(r.name ?? ''), price: finiteOr(r.price, 0) }));
   st.foods = st.foods.filter(r => isObj(r) && isDayKey(r.date));
   st.owned = st.owned.filter(x => typeof x === 'string');
+  st.hand = st.hand.filter(h => isObj(h) && isDayKey(h.date) && typeof h.exId === 'string' && Number.isInteger(h.reps) && h.reps > 0);
+  Object.keys(st.libNames).forEach(k => { if (typeof st.libNames[k] !== 'string') delete st.libNames[k]; });
   st.trials = st.trials.filter(t => isObj(t) && typeof t.move === 'string');
   Object.keys(st.planProgress).forEach(id => {
     const pr = st.planProgress[id];
@@ -635,9 +647,10 @@ function renderStats() {
 
   // ประวัติล่าสุด 10 รายการ
   const items = state.workouts.map(w => {
-    const ex = EXERCISES.find(e => e.id === w.exId) || { name: w.exId };
+    const ex = exOf(w.exId);
     return { kind: 'ex', date: w.date, text: `${ex.name} ${w.reps ? w.reps + ' ครั้ง ' : ''}${w.depth ? '(ลึกเฉลี่ย ' + w.depth + '%) ' : ''}${w.sec ? w.sec + ' วินาที' : w.min + ' นาที'}`, meta: `−${fmt(w.kcal)} kcal` };
-  }).concat(state.picks.map(p => ({ kind: 'pick', date: p.date, text: p.name, meta: catName(p.cat) })))
+  }).concat(state.hand.map(h => ({ kind: 'ex', date: h.date, text: `${exOf(h.exId).name} ${h.reps} ครั้ง`, meta: 'นับเอง' })))
+    .concat(state.picks.map(p => ({ kind: 'pick', date: p.date, text: p.name, meta: catName(p.cat) })))
     .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 10);
   $('st-history').innerHTML = items.length
     ? items.map(it => `<li><span><span class="hk hk-${it.kind}">${it.kind === 'ex' ? 'ฝึก' : 'สุ่ม'}</span>${escapeHtml(it.text)}</span><span class="meta">${thaiDate(it.date)} · ${escapeHtml(it.meta)}</span></li>`).join('')
@@ -818,8 +831,6 @@ const LM = {
   shoulder: [11, 12], elbow: [13, 14], wrist: [15, 16],
   hip: [23, 24], knee: [25, 26], ankle: [27, 28],
 };
-// เส้นเชื่อมสำหรับวาดโครงร่าง
-const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28]];
 
 /* ---------- ฟังก์ชันคำนวณ (ทดสอบแยกได้) ---------- */
 
@@ -1209,7 +1220,7 @@ function drawRope(lms, canvas, c) {
   [L, R].forEach(p => { ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(5, W / 110), 0, Math.PI * 2); ctx.fill(); });
   ctx.restore();
 }
-const ropeKcal = c => exOf('rope').met * state.profile.weight * c.activeMs / 3600000;
+const ropeKcal = c => exOf(MOVES[pose.move].exId).met * state.profile.weight * c.activeMs / 3600000;
 
 // ตัวจับเวลาค้างท่า (Plank): นับเฉพาะเวลาที่ลำตัวตรงและขนานพื้น
 function createHold() {
@@ -1244,19 +1255,48 @@ function createHold() {
 const MP_VERSION = '0.10.14';
 const MP_BUNDLE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSION}/vision_bundle.mjs`;
 const MP_WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSION}/wasm`;
-const MP_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+// โมเดลจับท่าทาง 3 ขนาด ยิ่งใหญ่ยิ่งละเอียด แต่โหลดนานและใช้เครื่องหนักกว่า
+const MP_MODELS = ['lite', 'full', 'heavy'];
+const mpModelUrl = k => `https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_${k}/float16/1/pose_landmarker_${k}.task`;
+const MODEL_TH = { lite: 'เร็ว', full: 'แม่นยำ', heavy: 'ละเอียดสุด' };
 
 let pose = { target: null, landmarker: null, stream: null, raf: 0, counter: null, move: 'pushup', facing: 'user', start: 0, loading: false, active: false, source: 'camera', url: null, lastTs: 0 };
 
+// โหลดโมเดลตามที่ตั้งไว้ ถ้าโหลดไม่ได้หรือเครื่องเคยช้าเกินไป ใช้ตัวที่เล็กลงแทน
 async function loadLandmarker() {
-  if (pose.landmarker) return pose.landmarker;
+  const set = MP_MODELS.indexOf(state.settings.camModel), want = Math.min(set < 0 ? 1 : set, pose.maxModel ?? 2);
+  if (pose.landmarker && pose.wanted === want) return pose.landmarker;
   const { FilesetResolver, PoseLandmarker } = await import(MP_BUNDLE);
   const fileset = await FilesetResolver.forVisionTasks(MP_WASM);
-  const make = delegate => PoseLandmarker.createFromOptions(fileset, {
-    baseOptions: { modelAssetPath: MP_MODEL, delegate }, runningMode: 'VIDEO', numPoses: 1,
-  });
-  try { pose.landmarker = await make('GPU'); } catch (e) { pose.landmarker = await make('CPU'); }
-  return pose.landmarker;
+  let err = null;
+  for (let k = want; k >= 0; k--) {
+    for (const delegate of ['GPU', 'CPU']) {
+      try {
+        const next = await PoseLandmarker.createFromOptions(fileset, {
+          baseOptions: { modelAssetPath: mpModelUrl(MP_MODELS[k]), delegate }, runningMode: 'VIDEO', numPoses: 1,
+        });
+        const old = pose.landmarker;
+        pose.landmarker = next; pose.model = k; pose.wanted = want; pose.costs = [];
+        if (old) old.close();
+        return next;
+      } catch (e) { err = e; }
+    }
+  }
+  if (pose.landmarker) return pose.landmarker;
+  throw err;
+}
+// วัดเวลาที่โมเดลใช้ต่อภาพ ถ้าเฉลี่ยเกิน 0.11 วินาที (ต่ำกว่า 9 ภาพ/วินาที) จะนับพลาดง่าย จึงสลับไปตัวที่เล็กลง
+function watchModelSpeed(ms) {
+  if (!pose.costs || !pose.model || pose.switching) return;
+  pose.costs.push(ms);
+  if (pose.costs.length < 30) return;
+  const late = pose.costs.slice(10).sort((a, b) => a - b), mid = late[late.length >> 1];   // ไม่นับ 10 ภาพแรกที่เครื่องกำลังอุ่น
+  pose.costs = [];
+  if (mid <= 110) return;
+  pose.switching = true;
+  pose.maxModel = pose.model - 1;
+  toast(`เครื่องตามไม่ทัน กำลังสลับเป็นโหมด${MODEL_TH[MP_MODELS[pose.maxModel]]}`);
+  loadLandmarker().catch(() => { /* ใช้ตัวเดิมต่อ */ }).finally(() => { pose.switching = false; });
 }
 
 // เปิดกล้อง (ใช้ร่วมกับ Body Scan และ Food Scanner)
@@ -1277,21 +1317,88 @@ function cameraErrorText(e) {
   return 'เปิดกล้องไม่ได้ ลองปิดแอปอื่นที่ใช้กล้องอยู่ แล้วลองใหม่';
 }
 
+// ส่วนของร่างกาย แยกซ้ายขวาตามตัวคน: เส้นที่วาด จุดที่ต้องเห็น สี และตำแหน่งป้ายชื่อ
+const BODY_PARTS = [
+  { id: 'armL', name: 'แขนซ้าย', color: '#FF9A3D', lines: [[11, 13], [13, 15]], need: [11, 13, 15], tag: [13] },
+  { id: 'armR', name: 'แขนขวา', color: '#38C6FF', lines: [[12, 14], [14, 16]], need: [12, 14, 16], tag: [14] },
+  { id: 'handL', name: 'มือซ้าย', color: '#FF6B9A', lines: [[15, 17], [17, 19], [19, 15], [15, 21]], need: [15, 17, 19], tag: [19] },
+  { id: 'handR', name: 'มือขวา', color: '#4FE3B4', lines: [[16, 18], [18, 20], [20, 16], [16, 22]], need: [16, 18, 20], tag: [20] },
+  { id: 'legL', name: 'ขาซ้าย', color: '#FFD84A', lines: [[23, 25], [25, 27], [27, 29], [29, 31], [31, 27]], need: [23, 25, 27], tag: [25] },
+  { id: 'legR', name: 'ขาขวา', color: '#BB94FF', lines: [[24, 26], [26, 28], [28, 30], [30, 32], [32, 28]], need: [24, 26, 28], tag: [26] },
+];
+// เห็นจุดนี้จริง = โมเดลมั่นใจพอ และจุดอยู่ในกรอบภาพ
+const seenPt = q => !!q && visOf(q) >= 0.5 && q.x > -0.02 && q.x < 1.02 && q.y > -0.02 && q.y < 1.02;
+const partSeen = (lms, part) => part.need.every(i => seenPt(lms[i]));
+// ส่วนที่ท่านี้ใช้วัด: 'arm' หรือ 'leg'
+function moveLimb(m) {
+  if (m.still || m.exId === 'plank') return '';
+  const pts = m.pts || m.both || [];
+  return m.arms || ['elbow', 'arm', 'fly'].includes(m.joint) || pts.includes('elbow') ? 'arm' : 'leg';
+}
+// บอกเป็นคำพูดว่าไม่เห็นส่วนไหนและควรทำอย่างไร
+function missingText(m, lms) {
+  const limb = moveLimb(m);
+  if (!limb) return '';
+  const gone = ['L', 'R'].map(sd => BODY_PARTS.find(b => b.id === limb + sd)).filter(b => !partSeen(lms, b));
+  if (!gone.length) return '';
+  const what = gone.length === 2 ? (limb === 'arm' ? 'แขนทั้งสองข้าง' : 'ขาทั้งสองข้าง') : gone[0].name;
+  return `กล้องไม่เห็น${what} ` + (limb === 'arm' ? 'ถอยออกหรือขยับให้แขนอยู่ในภาพ' : 'ถอยออกหรือเอียงกล้องลงให้เห็นถึงเท้า');
+}
+// แถบบอกสีของแต่ละส่วน และส่วนไหนที่กล้องเห็นอยู่ตอนนี้
+let partsKey = '';
+function renderParts(lms) {
+  const on = BODY_PARTS.map(b => !!lms && partSeen(lms, b));
+  const key = on.join();
+  if (key === partsKey) return;
+  partsKey = key;
+  $('cam-parts').innerHTML = BODY_PARTS.map((b, i) =>
+    `<li class="${on[i] ? 'on' : ''}"><i style="background:${b.color}"></i>${b.name}<span>${on[i] ? 'เห็น' : 'ไม่เห็น'}</span></li>`).join('');
+}
+
 function drawSkeleton(lms, canvas, video, good) {
   const ctx = canvas.getContext('2d');
-  if (canvas.width !== video.videoWidth) { canvas.width = video.videoWidth; canvas.height = video.videoHeight; }
+  if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) { canvas.width = video.videoWidth; canvas.height = video.videoHeight; }
   ctx.clearRect(0, 0, canvas.width, canvas.height);
+  renderParts(lms);
   if (!lms || state.settings.skeleton === false) return;
-  const W = canvas.width, H = canvas.height;
-  ctx.lineWidth = Math.max(3, W / 200); ctx.strokeStyle = good ? '#35D46A' : '#4CC9FF';
-  BONES.forEach(([i, j]) => {
-    if (visOf(lms[i]) < 0.4 || visOf(lms[j]) < 0.4) return;
-    ctx.beginPath(); ctx.moveTo(lms[i].x * W, lms[i].y * H); ctx.lineTo(lms[j].x * W, lms[j].y * H); ctx.stroke();
+  const W = canvas.width, H = canvas.height, base = Math.max(3, H / 190);
+  const limb = moveLimb(MOVES[pose.move]), ok = i => seenPt(lms[i]);
+  const line = (i, j) => { if (ok(i) && ok(j)) { ctx.beginPath(); ctx.moveTo(lms[i].x * W, lms[i].y * H); ctx.lineTo(lms[j].x * W, lms[j].y * H); ctx.stroke(); } };
+  ctx.lineCap = 'round';
+  // ลำตัว: สีขาว เปลี่ยนเป็นเขียวเมื่อทำถึงเกณฑ์
+  ctx.lineWidth = base; ctx.strokeStyle = good ? '#35D46A' : '#FFFFFF';
+  [[11, 12], [11, 23], [12, 24], [23, 24]].forEach(([i, j]) => line(i, j));
+  BODY_PARTS.forEach(b => {
+    const main = limb && b.id.startsWith(limb);       // ส่วนที่ท่านี้ใช้วัด วาดหนากว่า
+    ctx.strokeStyle = ctx.fillStyle = b.color;
+    ctx.lineWidth = b.id.startsWith('hand') ? base * 0.8 : main ? base * 1.9 : base;
+    b.lines.forEach(([i, j]) => line(i, j));
+    b.need.forEach(i => { if (ok(i)) { ctx.beginPath(); ctx.arc(lms[i].x * W, lms[i].y * H, ctx.lineWidth * 0.9, 0, Math.PI * 2); ctx.fill(); } });
   });
-  ctx.fillStyle = '#FFC83D';
-  [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28].forEach(i => {
-    if (visOf(lms[i]) < 0.4) return;
-    ctx.beginPath(); ctx.arc(lms[i].x * W, lms[i].y * H, Math.max(4, W / 140), 0, Math.PI * 2); ctx.fill();
+  // ป้ายชื่อ: กล้องหน้ากลับภาพซ้ายขวาด้วย CSS จึงต้องกลับตัวหนังสือคืนให้อ่านออก
+  const flip = $('cam-stage').classList.contains('mirror'), fs = Math.max(13, H / 30), cx = (lms[11].x + lms[12].x) / 2 * W;
+  ctx.font = `600 ${fs}px "IBM Plex Sans Thai", "Noto Sans Thai", sans-serif`;
+  ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+  // ภาพถูกครอบให้พอดีกรอบ ป้ายต้องอยู่ในส่วนที่มองเห็นจริง
+  const box = canvas.getBoundingClientRect(), k = Math.max(box.width / W, box.height / H) || 1;
+  const mx = Math.max(0, (W - box.width / k) / 2) + 4, my = Math.max(0, (H - box.height / k) / 2) + 4;
+  const used = [];
+  BODY_PARTS.forEach(b => {
+    if (!partSeen(lms, b)) return;
+    const q = lms[b.tag[0]], tw = ctx.measureText(b.name).width + fs * 0.7, th = fs * 1.5;
+    let x = q.x * W + (q.x * W >= cx ? 1 : -1) * (tw / 2 + base * 3), y = q.y * H;
+    x = Math.min(W - mx - tw / 2, Math.max(mx + tw / 2, x));
+    // ป้ายทับกันให้ขยับลง
+    for (let n = 0; n < 6 && used.some(u => Math.abs(u.x - x) < (u.w + tw) / 2 && Math.abs(u.y - y) < th); n++) y += th * 1.05;
+    y = Math.min(H - my - th / 2, Math.max(my + th / 2, y));
+    used.push({ x, y, w: tw });
+    ctx.save();
+    ctx.translate(x, y); if (flip) ctx.scale(-1, 1);
+    ctx.fillStyle = b.color; ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(-tw / 2, -th / 2, tw, th, fs * 0.35); else ctx.rect(-tw / 2, -th / 2, tw, th);
+    ctx.fill();
+    ctx.fillStyle = '#14102B'; ctx.fillText(b.name, 0, fs * 0.06);
+    ctx.restore();
   });
 }
 
@@ -1309,8 +1416,9 @@ function renderRepStats() {
   if (!c) { $('cam-repstats').innerHTML = ''; return; }
   const box = (v, l) => `<div><b>${v}</b><span>${l}</span></div>`;
   if (m.jump) { $('cam-repstats').innerHTML = box(c.good, 'ครั้ง') + box(c.good > 1 ? c.pace : '–', 'ครั้ง/นาที') + box(ropeKcal(c).toFixed(1), 'kcal'); return; }
+  if (m.swing) { $('cam-repstats').innerHTML = box(c.good, 'ครั้ง') + box(c.avgRange + '°', 'ช่วงขยับเฉลี่ย'); return; }
   $('cam-repstats').innerHTML = m.hold
-    ? box(Math.round(c.ms / 1000) + ' วิ', 'ท่าถูกต้อง') + box(Math.round(c.total / 1000) + ' วิ', 'เวลาทั้งหมด') + box((c.total ? Math.round(c.ms / c.total * 100) : 0) + '%', 'ท่าตรง')
+    ? box(Math.round(c.ms / 1000) + ' วิ', m.still ? 'ค้างนิ่ง' : 'ท่าถูกต้อง') + box(Math.round(c.total / 1000) + ' วิ', 'เวลาทั้งหมด') + box((c.total ? Math.round(c.ms / c.total * 100) : 0) + '%', m.still ? 'อยู่นิ่ง' : 'ท่าตรง')
     : box(c.good, 'ครั้งที่ทำถึง') + box(c.partial, 'ยังไม่สุด') + box((c.avgDepth || 0) + '%', 'ความลึกเฉลี่ย');
 }
 
@@ -1327,8 +1435,8 @@ function camRecordSet() {
   const sec = m.jump ? Math.round(c.activeMs / 1000) : Math.round((Date.now() - pose.start) / 1000);
   const n0 = state.workouts.length;
   if (m.hold) addWorkout(m.exId, Math.max(1, Math.round(c.ms / 60000)), 0, 'camera', { sec: Math.floor(c.ms / 1000) });
-  else if (m.jump) addWorkout('rope', Math.max(1, Math.round(sec / 60)), c.good, 'camera');
-  else addWorkout(m.exId, Math.max(1, Math.round(sec / 60)), c.good, 'camera', { partial: c.partial, depth: c.avgDepth });
+  else if (m.jump) addWorkout(m.exId, Math.max(1, Math.round(sec / 60)), c.good, 'camera');
+  else addWorkout(m.exId, Math.max(1, Math.round(sec / 60)), c.good, 'camera', m.swing ? {} : { partial: c.partial, depth: c.avgDepth });
   const w = state.workouts.length > n0 ? state.workouts[state.workouts.length - 1] : null;
   const res = { move: pose.move, reps: m.hold ? 0 : c.good, sec: m.hold ? Math.floor(c.ms / 1000) : sec, kcal: w ? w.kcal : 0 };
   resetSession();
@@ -1353,7 +1461,7 @@ function handleLandmarksInner(lms) {
     $('cam-angle').textContent = ropeKcal(c).toFixed(1);
     $('cam-count').textContent = c.good;
     if (r.event) { $('cam-feedback').textContent = `ครั้งที่ ${c.good} ✓`; renderRepStats(); }
-    else if (r.msg) $('cam-feedback').textContent = r.msg;
+    else if (r.msg) $('cam-feedback').textContent = missingText(m, lms) || r.msg;
     return c.inAir;
   }
   if (m.hold) {
@@ -1364,8 +1472,17 @@ function handleLandmarksInner(lms) {
     renderRepStats();
     return !!r.ok;
   }
+  if (m.swing) {
+    const v = $('cam-video'), r = c.update(lms, performance.now(), v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 1);
+    showDepth(r.prog);
+    $('cam-angle').textContent = r.angle == null ? '–' : Math.round(r.angle) + '°';
+    $('cam-count').textContent = c.good;
+    if (r.event) { $('cam-feedback').textContent = `ครั้งที่ ${c.good} ✓`; renderRepStats(); }
+    else if (r.msg) $('cam-feedback').textContent = missingText(m, lms) || r.msg;
+    return r.prog >= 1;
+  }
   const r = measure(m, lms);
-  if (r.angle == null) { $('cam-feedback').textContent = r.msg; return false; }
+  if (r.angle == null) { $('cam-feedback').textContent = missingText(m, lms) || r.msg; return false; }
   const u = c.update(r.angle);
   showDepth(u.prog);
   $('cam-count').textContent = c.good;
@@ -1383,12 +1500,14 @@ function poseLoop() {
     let ts = performance.now();
     if (ts <= pose.lastTs) ts = pose.lastTs + 1;     // MediaPipe ต้องการเวลาที่เพิ่มขึ้นเสมอ
     pose.lastTs = ts;
+    const t0 = performance.now();
     const res = pose.landmarker.detectForVideo(video, ts);
+    watchModelSpeed(performance.now() - t0);
     const lms = (res.landmarks || [])[0];
     if (lms) {
       const good = handleLandmarks(lms);
       drawSkeleton(lms, $('cam-canvas'), video, good);
-      if (MOVES[pose.move].jump) drawRope(lms, $('cam-canvas'), pose.counter);
+      if (pose.move === 'rope') drawRope(lms, $('cam-canvas'), pose.counter);
       $('cam-msg').hidden = true;
     } else {
       drawSkeleton(null, $('cam-canvas'), video);
@@ -1407,7 +1526,7 @@ function poseLoop() {
 
 function resetSession() {
   const m = MOVES[pose.move];
-  pose.counter = m.hold ? createHold() : m.jump ? createJump() : createCounter(m);
+  pose.counter = m.still ? createStill() : m.swing ? createSwing(m) : m.hold ? createHold() : m.jump ? createJump() : createCounter(m);
   pose.start = Date.now();
   $('cam-count').textContent = '0'; $('cam-feedback').textContent = '';
   showDepth(0); renderRepStats();
@@ -1418,6 +1537,7 @@ function showRunning(on) {
   $('cam-start').hidden = on; $('cam-videobtn').hidden = on;
   $('cam-flip').hidden = !on || pose.source !== 'camera';
   $('cam-finish').hidden = !on;
+  $('cam-parts').hidden = !on;
 }
 
 async function startPose() {
@@ -1496,13 +1616,13 @@ function finishPose() {
   stopPose();
   pose.counter = null;
   // เก็บผลล่าสุดไว้เติมในหน้า Test Log
-  state.lastCam = { move: pose.move, counted: m.hold ? Math.round(c.ms / 1000) : c.good, partial: m.hold ? 0 : c.partial,
+  if (!m.lib) state.lastCam = { move: pose.move, counted: m.hold ? Math.round(c.ms / 1000) : c.good, partial: m.hold ? 0 : c.partial,
     depth: m.hold ? 0 : c.avgDepth, src: pose.source === 'video' ? 'วิดีโอ' : 'กล้องสด', date: dayKey() };
   saveState();
   if (m.jump) {
     if (c.good < 1) { toast('ยังไม่พบการกระโดด จึงไม่ได้บันทึก'); renderRepStats(); return; }
-    addWorkout('rope', Math.max(1, Math.round(sec / 60)), c.good, 'camera');
-    toast(`บันทึกกระโดดเชือก ${c.good} ครั้ง ใน ${sec} วินาที`);
+    addWorkout(m.exId, Math.max(1, Math.round(sec / 60)), c.good, 'camera');
+    toast(`บันทึก ${m.name} ${c.good} ครั้ง ใน ${sec} วินาที`);
     renderRepStats(); return;
   }
   if (m.hold) {
@@ -1511,13 +1631,202 @@ function finishPose() {
     addWorkout(m.exId, Math.max(1, Math.round(hs / 60)), 0, 'camera', { sec: hs });
     toast(`บันทึก ${m.name} ${hs} วินาที แล้ว`);
   } else {
-    if (c.good < 1) { toast('ยังไม่มีครั้งที่ทำถึง 100% จึงไม่ได้บันทึก'); renderRepStats(); return; }
-    addWorkout(m.exId, Math.max(1, Math.round(sec / 60)), c.good, 'camera', { partial: c.partial, depth: c.avgDepth });
-    toast(`บันทึก ${m.name} ${c.good} ครั้ง (ลึกเฉลี่ย ${c.avgDepth}%)`);
+    if (c.good < 1) { toast(m.swing ? 'กล้องยังนับไม่ได้สักครั้ง จึงไม่ได้บันทึก' : 'ยังไม่มีครั้งที่ทำถึง 100% จึงไม่ได้บันทึก'); renderRepStats(); return; }
+    addWorkout(m.exId, Math.max(1, Math.round(sec / 60)), c.good, 'camera', m.swing ? {} : { partial: c.partial, depth: c.avgDepth });
+    toast(`บันทึก ${m.name} ${c.good} ครั้ง${m.swing ? '' : ` (ลึกเฉลี่ย ${c.avgDepth}%)`}`);
   }
   renderRepStats();
 }
 
+
+/* ============================================================
+   สูตรกลางของกล้องสำหรับคลังท่า (รอบ 1: ท่าน้ำหนักตัวและดัมเบล)
+   ท่าที่ขยับแบบเดียวกันใช้สูตรเดียวกัน นับ 1 ครั้งเมื่อข้อต่อขยับไป แล้วกลับ เกิน amp องศา
+   ไม่ได้ตรวจว่าฟอร์มถูกหรือไม่ ท่าจาก MOVES 9 ท่าเดิมยังใช้เกณฑ์เฉพาะของตัวเอง
+   ============================================================ */
+// จุด 3 จุดที่ใช้วัดมุม (จุดกลางคือข้อต่อ) ของข้างซ้ายและขวา
+const SWING_JOINTS = {
+  elbow: [[11, 13, 15], [12, 14, 16]], arm: [[23, 11, 13], [24, 12, 14]], fly: [[12, 11, 13], [11, 12, 14]],
+  knee: [[23, 25, 27], [24, 26, 28]], hip: [[11, 23, 25], [12, 24, 26]], spread: [[24, 23, 27], [23, 24, 28]],
+};
+const CAM_FAMILY = {
+  curl: { joint: 'elbow', amp: 45, met: 3.5, howto: 'ยืนหรือนั่งหันข้างให้กล้อง ให้เห็นไหล่ ข้อศอก และข้อมือ วัดจากการงอข้อศอก',
+    ids: 'Alternate_Hammer_Curl Alternate_Incline_Dumbbell_Curl Concentration_Curls Cross_Body_Hammer_Curl Dumbbell_Alternate_Bicep_Curl ' +
+      'Dumbbell_Prone_Incline_Curl Flexor_Incline_Dumbbell_Curls Hammer_Curls Incline_Dumbbell_Curl Incline_Hammer_Curls Incline_Inner_Biceps_Curl ' +
+      'Lying_Supine_Dumbbell_Curl One_Arm_Dumbbell_Preacher_Curl Preacher_Hammer_Dumbbell_Curl Seated_Dumbbell_Curl Seated_Dumbbell_Inner_Biceps_Curl ' +
+      'Standing_Concentration_Curl Standing_Dumbbell_Reverse_Curl Standing_Inner-Biceps_Curl Standing_One-Arm_Dumbbell_Curl_Over_Incline_Bench ' +
+      'Two-Arm_Dumbbell_Preacher_Curl Zottman_Curl Zottman_Preacher_Curl' },
+  press: { joint: 'elbow', amp: 40, met: 3.5, howto: 'หันหน้าหรือหันข้างเข้ากล้อง ให้เห็นแขนทั้งสองข้างตลอดช่วงที่ดัน วัดจากการงอและเหยียดข้อศอก',
+    ids: 'Arnold_Dumbbell_Press Close-Grip_Dumbbell_Press Cuban_Press Decline_Dumbbell_Bench_Press Dumbbell_Bench_Press Dumbbell_Bench_Press_with_Neutral_Grip ' +
+      'Dumbbell_Floor_Press Dumbbell_One-Arm_Shoulder_Press Dumbbell_Shoulder_Press Hammer_Grip_Incline_DB_Bench_Press ' +
+      'Incline_Dumbbell_Bench_With_Palms_Facing_In Incline_Dumbbell_Press One_Arm_Dumbbell_Bench_Press Seated_Dumbbell_Press ' +
+      'See-Saw_Press_Alternating_Side_Press Standing_Alternating_Dumbbell_Press Standing_Dumbbell_Press Standing_Palm-In_One-Arm_Dumbbell_Press ' +
+      'Standing_Palms-In_Dumbbell_Press' },
+  tri: { joint: 'elbow', amp: 40, met: 3.5, howto: 'หันข้างให้กล้อง ให้เห็นแขนข้างที่ทำทั้งท่อน วัดจากการงอและเหยียดข้อศอก',
+    ids: 'Body-Up Body_Tricep_Press Decline_Dumbbell_Triceps_Extension Dumbbell_One-Arm_Triceps_Extension Dumbbell_Tricep_Extension_-Pronated_Grip ' +
+      'Lying_Dumbbell_Tricep_Extension One_Arm_Pronated_Dumbbell_Triceps_Extension One_Arm_Supinated_Dumbbell_Triceps_Extension ' +
+      'Seated_Bent-Over_One-Arm_Dumbbell_Triceps_Extension Seated_Bent-Over_Two-Arm_Dumbbell_Triceps_Extension Seated_Triceps_Press ' +
+      'Standing_Bent-Over_One-Arm_Dumbbell_Triceps_Extension Standing_Bent-Over_Two-Arm_Dumbbell_Triceps_Extension Standing_Dumbbell_Triceps_Extension ' +
+      'Standing_One-Arm_Dumbbell_Triceps_Extension Standing_Towel_Triceps_Extension Tate_Press Tricep_Dumbbell_Kickback' },
+  push: { joint: 'elbow', amp: 40, met: 3.8, howto: 'วางมือถือด้านข้าง ห่าง 2–3 เมตร ให้เห็นไหล่ ข้อศอก และข้อมือ วัดจากการงอข้อศอก',
+    ids: 'Bench_Dips Clock_Push-Up Close-Grip_Push-Up_off_of_a_Dumbbell Dips_-_Triceps_Version Handstand_Push-Ups Incline_Push-Up Incline_Push-Up_Close-Grip ' +
+      'Incline_Push-Up_Medium Incline_Push-Up_Reverse_Grip Incline_Push-Up_Wide Isometric_Wipers Plyo_Push-up Push-Up_Wide Push-Ups_-_Close_Triceps_Position ' +
+      'Push-Ups_With_Feet_Elevated Push_Up_to_Side_Plank Pushups_Close_and_Wide_Hand_Positions Single-Arm_Push-Up' },
+  row: { joint: 'elbow', amp: 35, met: 3.8, howto: 'หันข้างหรือหันหน้าเข้ากล้อง ให้เห็นแขนข้างที่ดึงตลอด วัดจากการงอข้อศอก',
+    ids: 'Bent_Over_Two-Dumbbell_Row Bent_Over_Two-Dumbbell_Row_With_Palms_In Chin-Up Dumbbell_Incline_Row Dumbbell_One-Arm_Upright_Row Dumbbell_Raise ' +
+      'One-Arm_Dumbbell_Row Pullups Standing_Dumbbell_Upright_Row V-Bar_Pullup Wide-Grip_Rear_Pull-Up' },
+  raise: { joint: 'arm', amp: 35, met: 3.5, howto: 'ยกแขนไปด้านข้างให้หันหน้าเข้ากล้อง ยกไปด้านหน้าให้หันข้าง ให้เห็นไหล่ สะโพก และข้อศอก วัดจากมุมแขนกับลำตัว',
+    ids: 'Alternating_Deltoid_Raise Bent-Arm_Dumbbell_Pullover Dumbbell_Incline_Shoulder_Raise Dumbbell_Scaption Front_Dumbbell_Raise ' +
+      'Front_Incline_Dumbbell_Raise Front_Two-Dumbbell_Raise Iron_Cross One-Arm_Incline_Lateral_Raise One-Arm_Side_Laterals Power_Partials ' +
+      'Seated_Side_Lateral_Raise Side_Lateral_Raise Side_Laterals_to_Front_Raise Single_Dumbbell_Raise ' +
+      'Standing_Dumbbell_Straight-Arm_Front_Delt_Raise_Above_Head Straight-Arm_Dumbbell_Pullover Vertical_Swing' },
+  fly: { joint: 'fly', amp: 35, met: 3.5, howto: 'วางมือถือด้านปลายเท้าหรือด้านหน้า ให้เห็นไหล่และข้อศอกทั้งสองข้าง วัดจากการกางและหุบแขน',
+    ids: 'Around_The_Worlds Bent_Over_Dumbbell_Rear_Delt_Raise_With_Head_On_Bench Decline_Dumbbell_Flyes Dumbbell_Flyes ' +
+      'Dumbbell_Lying_One-Arm_Rear_Lateral_Raise Dumbbell_Lying_Rear_Lateral_Raise Incline_Dumbbell_Flyes Incline_Dumbbell_Flyes_-_With_A_Twist ' +
+      'Lying_One-Arm_Lateral_Raise Lying_Rear_Delt_Raise One-Arm_Flat_Bench_Dumbbell_Flye Reverse_Flyes Reverse_Flyes_With_External_Rotation ' +
+      'Seated_Bent-Over_Rear_Delt_Raise' },
+  knee: { joint: 'knee', amp: 40, met: 3.8, howto: 'ยืนหันข้างให้กล้อง ให้เห็นสะโพก เข่า และข้อเท้า วัดจากการงอเข่า',
+    ids: 'Dumbbell_Lunges Dumbbell_Rear_Lunge Dumbbell_Squat Dumbbell_Squat_To_A_Bench Dumbbell_Step_Ups Natural_Glute_Ham_Raise Plie_Dumbbell_Squat ' +
+      'Split_Squat_with_Dumbbells' },
+  situp: { joint: 'hip', amp: 25, met: 3.8, howto: 'วางมือถือด้านข้าง ให้เห็นไหล่ สะโพก และเข่า วัดจากการพับสะโพก',
+    ids: '3_4_Sit-Up Bottoms_Up Butt-Ups Bent-Knee_Hip_Raise Cocoons Decline_Reverse_Crunch Flat_Bench_Leg_Pull-In Flat_Bench_Lying_Leg_Raise ' +
+      'Gorilla_Chin_Crunch Hanging_Leg_Raise Hanging_Pike Jackknife_Sit-Up Janda_Sit-Up Leg_Pull-In Reverse_Crunch Seated_Flat_Bench_Leg_Pull-In ' +
+      'Seated_Leg_Tucks Side_Jackknife' },
+  crunch: { joint: 'hip', amp: 10, met: 2.8, howto: 'วางมือถือด้านข้างใกล้พอให้เห็นไหล่ สะโพก และเข่าชัด ท่านี้ขยับน้อย ให้ทำช้า ๆ และเต็มช่วง',
+    ids: 'Cross-Body_Crunch Crunch_-_Hands_Overhead Crunch_-_Legs_On_Exercise_Ball Crunches Decline_Crunch Decline_Oblique_Crunch Oblique_Crunches ' +
+      'Oblique_Crunches_-_On_The_Floor Toe_Touchers Tuck_Crunch Frog_Sit-Ups Hyperextensions_With_No_Hyperextension_Bench Leg_Lift' },
+  legs: { joint: 'hip', amp: 25, met: 3.8, howto: 'หันข้างให้กล้อง ให้เห็นไหล่ สะโพก และเข่าทั้งสองข้าง นับทุกครั้งที่ขยับขาแต่ละข้าง',
+    ids: 'Air_Bike Dead_Bug Elbow_to_Knee Flutter_Kicks Front_Leg_Raises Groiners Rear_Leg_Raises Scissor_Kick Spider_Crawl Step-up_with_Knee_Raise Wind_Sprints' },
+  hinge: { joint: 'hip', amp: 25, met: 3.8, howto: 'หันข้างให้กล้อง ให้เห็นไหล่ สะโพก และเข่า วัดจากการพับและเหยียดสะโพก',
+    ids: 'Butt_Lift_Bridge Dumbbell_Clean Glute_Kickback Inchworm Single_Leg_Glute_Bridge Stiff-Legged_Dumbbell_Deadlift' },
+  spread: { joint: 'spread', amp: 15, met: 2.8, howto: 'หันหน้าเข้ากล้อง ให้เห็นสะโพกและข้อเท้าทั้งสองข้าง วัดจากการกางขา',
+    ids: 'Side_Leg_Raises' },
+  burpee: { joint: 'hip', amp: 40, met: 8.0, howto: 'วางมือถือด้านข้าง ห่าง 3 เมตร ให้เห็นทั้งตัวทั้งตอนยืนและตอนลงพื้น',
+    ids: 'Burpees' },
+  punch: { joint: 'elbow', amp: 40, met: 5.5, howto: 'หันเฉียงเข้ากล้อง ให้เห็นแขนทั้งสองข้าง นับทุกหมัดที่เหยียดแขนออก',
+    ids: 'Shadow_Boxing' },
+  jump: { jump: true, met: 8.0, howto: 'หันหน้าเข้ากล้อง ห่าง 2–3 เมตร ให้เห็นตั้งแต่ศีรษะถึงเท้า ยืนนิ่งสักครู่ก่อนเริ่ม นับทุกครั้งที่เท้าลอยพ้นพื้นแล้วลงมา',
+    ids: 'Bench_Jump Dumbbell_Seated_Box_Jump Fast_Skipping Freehand_Jump_Squat Knee_Tuck_Jump Lateral_Bound Rocket_Jump Scissors_Jump Split_Jump ' +
+      'Standing_Long_Jump Double_Leg_Butt_Kick Single_Leg_Butt_Kick' },
+  still: { hold: true, still: true, met: 2.3, howto: 'จัดท่าให้กล้องเห็นไหล่และสะโพก แล้วค้างไว้ จับเวลาเฉพาะช่วงที่อยู่นิ่ง ระบบบอกไม่ได้ว่ายืดถูกจุดหรือไม่',
+    ids: '90_90_Hamstring All_Fours_Quad_Stretch Isometric_Chest_Squeezes Isometric_Neck_Exercise_-_Front_And_Back Isometric_Neck_Exercise_-_Sides ' +
+      'Lower_Back_Curl Lying_Crossover Lying_Glute Lying_Prone_Quadriceps Overhead_Triceps Seated_Biceps Seated_Front_Deltoid Seated_Glute Side_Bridge ' +
+      'Stomach_Vacuum Superman' },
+  hand: { hand: true,
+    ids: 'Alternate_Heel_Touchers Calf_Raise_On_A_Dumbbell Dumbbell_Lying_Pronation Dumbbell_Lying_Supination Dumbbell_Seated_One-Leg_Calf_Raise Dumbbell_Shrug ' +
+      'Dumbbell_Side_Bend External_Rotation Hip_Circles_prone Knee_Circles Middle_Back_Shrug Palms-Down_Dumbbell_Wrist_Curl_Over_A_Bench ' +
+      'Palms-Up_Dumbbell_Wrist_Curl_Over_A_Bench Russian_Twist Seated_Dumbbell_Palms-Down_Wrist_Curl Seated_Dumbbell_Palms-Up_Wrist_Curl ' +
+      'Seated_One-Arm_Dumbbell_Palms-Down_Wrist_Curl Seated_One-Arm_Dumbbell_Palms-Up_Wrist_Curl Spell_Caster Standing_Dumbbell_Calf_Raise ' +
+      'Standing_Hip_Circles Wrist_Circles' },
+};
+// ท่าที่ลองกับรูปตัวอย่างแล้วกล้องอ่านไม่ออกหรือเห็นการขยับไม่ถึงเกณฑ์ จะเตือนผู้ใช้ก่อนเริ่ม
+const CAM_HARD = new Set((
+      'Concentration_Curls Flexor_Incline_Dumbbell_Curls Lying_Supine_Dumbbell_Curl Alternate_Hammer_Curl Alternate_Incline_Dumbbell_Curl ' +
+      'Cross_Body_Hammer_Curl Dumbbell_Prone_Incline_Curl Standing_One-Arm_Dumbbell_Curl_Over_Incline_Bench Two-Arm_Dumbbell_Preacher_Curl ' +
+      'Close-Grip_Dumbbell_Press Cuban_Press Dumbbell_Bench_Press One_Arm_Pronated_Dumbbell_Triceps_Extension One_Arm_Supinated_Dumbbell_Triceps_Extension ' +
+      'Seated_Bent-Over_Two-Arm_Dumbbell_Triceps_Extension Standing_Bent-Over_Two-Arm_Dumbbell_Triceps_Extension Body-Up Decline_Dumbbell_Triceps_Extension ' +
+      'Dumbbell_Tricep_Extension_-Pronated_Grip Tate_Press Clock_Push-Up Incline_Push-Up Isometric_Wipers Push-Ups_With_Feet_Elevated Dips_-_Triceps_Version ' +
+      'Handstand_Push-Ups Single-Arm_Push-Up Wide-Grip_Rear_Pull-Up Dumbbell_Incline_Row Bent-Arm_Dumbbell_Pullover One-Arm_Incline_Lateral_Raise ' +
+      'Dumbbell_Incline_Shoulder_Raise Front_Incline_Dumbbell_Raise Single_Dumbbell_Raise Straight-Arm_Dumbbell_Pullover Decline_Dumbbell_Flyes ' +
+      'Dumbbell_Lying_Rear_Lateral_Raise One-Arm_Flat_Bench_Dumbbell_Flye 3_4_Sit-Up Butt-Ups Janda_Sit-Up Bottoms_Up Flat_Bench_Leg_Pull-In ' +
+      'Gorilla_Chin_Crunch Hanging_Leg_Raise Hanging_Pike Jackknife_Sit-Up Leg_Pull-In Crunches Tuck_Crunch Frog_Sit-Ups ' +
+      'Hyperextensions_With_No_Hyperextension_Bench Crunch_-_Legs_On_Exercise_Ball Step-up_with_Knee_Raise Burpees Shadow_Boxing Side_Jackknife Crunch_-_Hands_Overhead Rear_Leg_Raises').split(' '));
+const CAM_LIB = new Map();   // รหัสท่าในคลัง → ชื่อสูตร
+Object.entries(CAM_FAMILY).forEach(([k, f]) => f.ids.split(' ').forEach(id => CAM_LIB.set(id, k)));
+const CAM_ALT = /Alternat|Cross_Body|See-Saw|Air_Bike|Dead_Bug|Elbow_to_Knee|Flutter|Groiners|Scissor_Kick|Spider|Step-up|Wind_Sprints|Shadow/;
+const LIB_PREFIX = 'lib:';
+const libIdName = id => id.replace(/_/g, ' ');
+
+// มุมแบบมีทิศทาง ข้อต่อที่เหวี่ยงผ่านแนวตรงจะไม่ถูกนับเป็นสองรอบ และชดเชยสัดส่วนภาพ (พิกัดของ MediaPipe ถูกย่อให้กว้าง 1 สูง 1 เสมอ)
+function swingAngle(lms, pts, aspect) {
+  const [a, b, c] = pts.map(i => ({ x: lms[i].x * aspect, y: lms[i].y }));
+  const ux = a.x - b.x, uy = a.y - b.y, vx = c.x - b.x, vy = c.y - b.y;
+  return Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy) * 180 / Math.PI;   // มีทิศทาง −180 ถึง 180
+}
+// ตัวนับแบบไป–กลับ: ไม่ต้องรู้มุมเริ่มต้น จึงใช้ได้ทั้งยืน นั่ง และนอน
+// ท่าทั่วไปยึดข้างที่ครบรอบก่อน แล้วย้ายไปอีกข้างเมื่อข้างเดิมหยุดไป (เช่นสลับแขน) จึงไม่นับซ้ำสองข้าง
+// ท่าสลับข้าง (alt) นับทั้งสองข้าง ถ้าครบพร้อมกันภายใน 0.5 วินาทีถือเป็นครั้งเดียว
+function createSwing(m) {
+  const amp = m.amp, joints = SWING_JOINTS[m.joint];
+  const side = () => ({ buf: [], dir: 0, first: 0, lo: 0, hi: 0, range: 0, last: -1e9, angle: null });
+  const S = [side(), side()];
+  let good = 0, lastAt = -1e9, lastSide = -1, period = 0, ranges = [], angle = null;
+  // คืนช่วงองศาเมื่อครบ 1 รอบ (ไปแล้วกลับ) ไม่ครบคืน 0
+  function step(s, raw, now) {
+    if (s.angle != null) raw += 360 * Math.round((s.angle - raw) / 360);   // ต่อค่ามุมให้เนื่องกันเมื่อข้าม ±180
+    s.buf.push(raw); if (s.buf.length > 5) s.buf.shift();
+    const a = [...s.buf].sort((x, y) => x - y)[s.buf.length >> 1];   // ค่ากลาง 5 เฟรม ตัดค่าที่กระโดดผิดปกติ
+    s.angle = a;
+    if (s.buf.length < 5) { s.lo = s.hi = a; return 0; }
+    if (!s.dir) {
+      s.lo = Math.min(s.lo, a); s.hi = Math.max(s.hi, a);
+      if (a - s.lo >= amp) { s.dir = s.first = 1; s.hi = a; }
+      else if (s.hi - a >= amp) { s.dir = s.first = -1; s.lo = a; }
+      return 0;
+    }
+    if (s.dir > 0 ? a > s.hi : a < s.lo) { if (s.dir > 0) s.hi = a; else s.lo = a; return 0; }
+    const back = s.dir > 0 ? s.hi - a : a - s.lo;
+    if (back < amp * 0.7) return 0;
+    const range = s.hi - s.lo, done = s.dir === s.first;
+    s.dir = -s.dir;
+    if (s.dir > 0) s.hi = a; else s.lo = a;
+    if (!done || now - s.last < 350) return 0;
+    s.last = now;
+    return range;
+  }
+  return {
+    get good() { return good; }, get partial() { return 0; }, get avgDepth() { return 0; },
+    get avgRange() { return ranges.length ? Math.round(ranges.reduce((x, y) => x + y, 0) / ranges.length) : 0; },
+    update(lms, now, aspect) {
+      let event = null, seen = false, prog = 0;
+      joints.forEach((pts, i) => {
+        if (pts.some(k => !lms[k]) || pts.reduce((n, k) => n + visOf(lms[k]), 0) / 3 < 0.5) return;
+        seen = true;
+        const s = S[i], range = step(s, swingAngle(lms, pts, aspect || 1), now);
+        const pr = !s.dir ? (s.hi - s.lo) / amp : s.dir === s.first ? 1 : 0;
+        if (pr >= prog) { prog = pr; const w = Math.abs(s.angle) % 360; angle = w > 180 ? 360 - w : w; }
+        if (!range) return;
+        if (lastSide >= 0 && lastSide !== i) {
+          if (m.alt ? now - lastAt < 500 : now - S[lastSide].last < Math.max(2500, 1.6 * period)) return;
+        } else if (lastSide === i) period = now - lastAt;
+        good++; lastAt = now; lastSide = i; ranges.push(range); event = 'good';
+      });
+      return seen ? { prog, angle, event, msg: '' } : { prog: 0, angle: null, event: null, msg: 'มองไม่เห็นข้อต่อที่ใช้วัด ขยับกล้องหรือถอยออก' };
+    },
+  };
+}
+// ตัวจับเวลาค้างท่าทั่วไป: นับเมื่อเห็นไหล่กับสะโพกและตัวอยู่นิ่ง
+function createStill() {
+  let ms = 0, total = 0, lastT = null, hist = [];
+  return {
+    get ms() { return ms; }, get total() { return total; },
+    update(lms, now) {
+      const dt = lastT == null ? 0 : Math.min(250, now - lastT);
+      lastT = now; total += dt;
+      const sd = bestSide(lms, ['shoulder', 'hip']);
+      if (sideVis(lms, ['shoulder', 'hip'], sd) < 0.5) { hist = []; return { prog: 0, msg: 'มองไม่เห็นไหล่หรือสะโพก' }; }
+      const a = lms[LM.shoulder[sd]], b = lms[LM.hip[sd]];
+      hist.push({ t: now, sd, v: [a.x, a.y, b.x, b.y] });
+      hist = hist.filter(h => now - h.t <= 1000 && h.sd === sd);
+      if (now - hist[0].t < 600) return { prog: 0.5, msg: 'จัดท่าแล้วอยู่นิ่ง' };
+      const size = Math.hypot(a.x - b.x, a.y - b.y) || 0.2;
+      const move = Math.max(...[0, 1, 2, 3].map(i => Math.max(...hist.map(h => h.v[i])) - Math.min(...hist.map(h => h.v[i])))) / size;
+      if (move > 0.25) return { prog: 0.5, msg: 'ยังขยับอยู่ ค้างให้นิ่ง' };
+      ms += dt;
+      return { prog: 1, msg: 'กำลังจับเวลา ค้างไว้', ok: true };
+    },
+  };
+}
+// เพิ่มท่าจากคลังเข้า MOVES เมื่อเลือกฝึก (ซ่อนจากการวนรายการ เพื่อไม่ให้ไปโผล่ในปุ่มเลือกท่าและหน้าผลทดสอบ)
+function libMove(id, name) {
+  const f = CAM_FAMILY[CAM_LIB.get(id)];
+  if (!f || f.hand) return null;
+  const key = LIB_PREFIX + id;
+  const m = { name: name || libIdName(id), exId: key, lib: true, howto: f.howto, met: f.met,
+    hard: CAM_HARD.has(id), alt: CAM_ALT.test(id), jump: !!f.jump, hold: !!f.hold, still: !!f.still, swing: !!f.joint, joint: f.joint, amp: f.amp, more: '' };
+  Object.defineProperty(MOVES, key, { value: m, enumerable: false, configurable: true });
+  return key;
+}
 
 /* ---------- เลือกท่า ---------- */
 function renderMoves() {
@@ -1531,9 +1840,15 @@ function setMove(move) {
   document.querySelectorAll('#cam-moves .chip').forEach(c => c.setAttribute('aria-pressed', c.dataset.move === move));
   $('cam-howto').textContent = m.howto;
   $('cam-count-lbl').textContent = m.hold ? 'วินาที' : 'ครั้ง';
-  $('cam-angle-lbl').textContent = m.hold ? 'ลำตัวตรง' : m.jump ? 'kcal' : 'ความลึก';
+  $('cam-now').hidden = !m.lib;
+  $('cam-now').innerHTML = m.lib ? `<b>${escapeHtml(m.name)}</b> <em class="lib-cam try">ทดลอง</em>` +
+    (m.hard ? '<span>กล้องเห็นท่านี้ยาก อาจนับพลาด ถ้านับไม่ขึ้นลองย้ายมุมกล้อง</span>' : '') : '';
+  $('cam-lablink').hidden = !!m.lib;
+  $('cam-note').textContent = m.still ? 'จับเวลาเฉพาะช่วงที่อยู่นิ่ง ไม่ได้ตรวจว่าท่าถูกหรือไม่' : m.lib ? 'นับเมื่อขยับไปแล้วกลับครบหนึ่งรอบ ไม่ได้ตรวจว่าฟอร์มถูกหรือไม่' : CAM_NOTE;
+  $('cam-angle-lbl').textContent = m.swing ? 'มุมข้อต่อ' : m.still ? 'อยู่นิ่ง' : m.hold ? 'ลำตัวตรง' : m.jump ? 'kcal' : 'ความลึก';
   if (pose.active) resetSession();
 }
+const CAM_NOTE = $('cam-note').textContent;
 renderMoves(); setMove(pose.move);
 
 $('cam-moves').addEventListener('click', ev => { const c = ev.target.closest('[data-move]'); if (c) setMove(c.dataset.move); });
@@ -2410,6 +2725,7 @@ function renderSettings() {
   $('set-fxint').value = String(s.fxInterval);
   $('set-nomotion').checked = !!s.noMotion;
   $('set-facing').value = s.camFacing;
+  $('set-cammodel').value = MP_MODELS.includes(s.camModel) ? s.camModel : 'full';
   $('set-skel').checked = s.skeleton !== false;
   $('set-sfx').checked = s.sfx !== false;
   renderBackup(); renderInstall();
@@ -2431,6 +2747,7 @@ $('set-fx').addEventListener('change', e => setSetting('fxOn', e.target.checked)
 $('set-fxint').addEventListener('change', e => setSetting('fxInterval', Number(e.target.value)));
 $('set-nomotion').addEventListener('change', e => { setSetting('noMotion', e.target.checked); if (e.target.checked && globalFx) { globalFx.stop(); globalFx = null; } });
 $('set-facing').addEventListener('change', e => { pose.facing = e.target.value; setSetting('camFacing', e.target.value); });
+$('set-cammodel').addEventListener('change', e => { pose.maxModel = null; setSetting('camModel', e.target.value); });
 $('set-skel').addEventListener('change', e => setSetting('skeleton', e.target.checked));
 $('set-sfx').addEventListener('change', e => setSetting('sfx', e.target.checked));
 $('set-skins').addEventListener('click', e => { const b = e.target.closest('[data-skin]'); if (b) setSetting('skin', b.dataset.skin); });
@@ -2588,13 +2905,14 @@ const FEDB_JSONS = ['https://raw.githubusercontent.com/yuhonas/free-exercise-db/
 try { localStorage.removeItem('dailypick_fedb'); } catch (e) { /* แคชรุ่นเก่าที่ลิงก์รูปผิด */ }
 const LIB_KEY = 'dailypick_fedb2', LIB_TTL = 7 * 86400000;
 const FEDB_TO_MOVE = Object.fromEntries(Object.entries(EX_INFO).filter(([k, e]) => e.src && MOVES[k]).map(([k, e]) => [e.src, k]));
-const LIB_CATS = { all: 'ทั้งหมด', strength: 'เวทเทรนนิ่ง', cardio: 'คาร์ดิโอ', plyometrics: 'กระโดด', stretching: 'ยืดเหยียด', powerlifting: 'พาวเวอร์ลิฟติ้ง', 'olympic weightlifting': 'ยกน้ำหนักโอลิมปิก', strongman: 'สตรองแมน' };
+FEDB_TO_MOVE.Jumping_Jacks = 'jack';
+const LIB_CATS = { all: 'ทั้งหมด', cam: 'ใช้กล้องได้', strength: 'เวทเทรนนิ่ง', cardio: 'คาร์ดิโอ', plyometrics: 'กระโดด', stretching: 'ยืดเหยียด', powerlifting: 'พาวเวอร์ลิฟติ้ง', 'olympic weightlifting': 'ยกน้ำหนักโอลิมปิก', strongman: 'สตรองแมน' };
 let lib = { items: null, loading: false, err: false, cat: 'all', q: '', shown: 40 };
 async function loadLibrary(force) {
   if (!force) {
     try {
       const c = JSON.parse(localStorage.getItem(LIB_KEY) || 'null');
-      if (c && Date.now() - c.at < LIB_TTL && c.items && c.items.length) return c.items;
+      if (c && Date.now() - c.at < LIB_TTL && c.items && c.items.length) return c.items.map(x => Object.assign(x, { camMove: FEDB_TO_MOVE[x.id] || null }));
     } catch (e) { /* แคชเสีย โหลดใหม่ */ }
   }
   let raw = null;
@@ -2614,7 +2932,7 @@ const MUSCLE_TH = { abdominals: 'หน้าท้อง', hamstrings: 'ต้�
 const EQUIP_TH = { 'foam roll': 'โฟมโรลเลอร์', cable: 'เคเบิล', 'exercise ball': 'ลูกบอลออกกำลังกาย', kettlebells: 'เคตเทิลเบล', 'medicine ball': 'เมดิซินบอล',
   'e-z curl bar': 'บาร์ EZ', bands: 'ยางยืด', other: 'อื่น ๆ', dumbbell: 'ดัมเบล', barbell: 'บาร์เบล', machine: 'เครื่องออกกำลังกาย', 'body only': 'ไม่ใช้อุปกรณ์' };
 const LEVEL_TH = { beginner: 'มือใหม่', intermediate: 'ระดับกลาง', expert: 'ระดับสูง' };
-const LIB_CATS_EN = { all: 'All', strength: 'Strength', cardio: 'Cardio', plyometrics: 'Plyometrics', stretching: 'Stretching', powerlifting: 'Powerlifting', 'olympic weightlifting': 'Olympic weightlifting', strongman: 'Strongman' };
+const LIB_CATS_EN = { all: 'All', cam: 'Camera', strength: 'Strength', cardio: 'Cardio', plyometrics: 'Plyometrics', stretching: 'Stretching', powerlifting: 'Powerlifting', 'olympic weightlifting': 'Olympic weightlifting', strongman: 'Strongman' };
 try { lib.lang = localStorage.getItem('dailypick_liblang') || 'th'; } catch (e) { lib.lang = 'th'; }
 const LIB_TR_CACHE = 'dailypick_thai_translations_v1';
 let libTrCache = {};
@@ -2656,19 +2974,57 @@ async function translateVisibleLibrary() {
   await Promise.all(workers);
   if (currentView === 'library' && lib.lang === 'th') renderLibrary(false);
 }
+// ท่านี้ฝึกแบบไหนได้: 'move' = 9 ท่าเดิม, 'count' / 'time' = สูตรกลาง, 'hand' = กดนับเอง, '' = ยังไม่รองรับ
+function libMode(x) {
+  if (x.camMove) return 'move';
+  const k = CAM_LIB.get(x.id);
+  return !k ? '' : k === 'hand' ? 'hand' : k === 'still' ? 'time' : 'count';
+}
+const LIB_RANK = { move: 3, count: 2, time: 2, hand: 1, '': 0 };
+const libBadge = x => ({ move: x.camMove && `<em class="lib-cam">นับด้วยกล้องได้ · ${EX_INFO[x.camMove].th}</em>`,
+  count: '<em class="lib-cam try">กล้องนับ · ทดลอง</em>', time: '<em class="lib-cam try">กล้องจับเวลา · ทดลอง</em>',
+  hand: '<em class="lib-cam hand">กดนับเอง</em>' }[libMode(x)] || '');
+function libAction(x) {
+  const md = libMode(x);
+  if (md === 'move') return `<button type="button" class="btn primary" id="lib-train" data-move="${x.camMove}">ฝึกท่านี้ (นับด้วยกล้อง) ›</button>`;
+  if (md === 'count' || md === 'time') return `<button type="button" class="btn primary" id="lib-train" data-libmove="${escapeHtml(x.id)}">ฝึกท่านี้ (${md === 'time' ? 'กล้องจับเวลา' : 'กล้องนับ'}) ›</button>` +
+    `<p class="note">${CAM_HARD.has(x.id) ? 'กล้องเห็นท่านี้ยาก อาจนับพลาด' : 'โหมดทดลอง กล้องนับการขยับ แต่ไม่ได้ตรวจว่าฟอร์มถูกหรือไม่'}</p>`;
+  if (md === 'hand') return '<div class="hand-box"><p class="note">กล้องจับท่านี้ไม่ได้ เพราะขยับน้อยหรือหมุนอยู่กับที่ กดนับเองได้ เก็บไว้ในประวัติแต่ไม่ได้ XP</p>' +
+    '<div class="hand-row"><button type="button" class="btn" id="hand-minus" aria-label="ลบ 1 ครั้ง">−1</button><b id="hand-n" aria-live="polite">0</b>' +
+    '<button type="button" class="btn primary" id="hand-plus" aria-label="เพิ่ม 1 ครั้ง">+1</button></div>' +
+    `<button type="button" class="btn" id="hand-save" data-id="${escapeHtml(x.id)}">บันทึกลงประวัติ</button></div>`;
+  return '<p class="note">ท่านี้ใช้ดูเป็นความรู้ กล้องยังนับไม่ได้ จึงไม่มี XP</p>';
+}
+// จำชื่อที่แสดงตอนฝึกไว้ใช้ในหน้าประวัติ
+function rememberLibName(x) { state.libNames[x.id] = libName(x); }
+function handClick(t) {
+  const n = $('hand-n');
+  if (!n) return false;
+  const v = Number(n.textContent) || 0;
+  if (t.closest('#hand-plus')) { n.textContent = Math.min(999, v + 1); return true; }
+  if (t.closest('#hand-minus')) { n.textContent = Math.max(0, v - 1); return true; }
+  const sv = t.closest('#hand-save');
+  if (!sv) return false;
+  if (!v) { toast('กด +1 ก่อนบันทึก'); return true; }
+  const x = lib.items.find(i => i.id === sv.dataset.id);
+  rememberLibName(x);
+  state.hand.push({ date: dayKey(), exId: LIB_PREFIX + x.id, reps: v });
+  saveState(); closeLib(); render(); toast(`บันทึก ${libName(x)} ${v} ครั้ง ลงประวัติแล้ว`);
+  return true;
+}
 function libFiltered() {
   const q = lib.q.trim().toLowerCase();
   const hit = x => x.name.toLowerCase().includes(q) || x.muscles.some(m => m.includes(q) || (MUSCLE_TH[m] || '').includes(q)) ||
     (libTrCache[x.name] && libTrCache[x.name].toLowerCase().includes(q)) || (x.camMove && EX_INFO[x.camMove].th.includes(q));
-  return (lib.items || []).filter(x => (lib.cat === 'all' || x.category === lib.cat) && (!q || hit(x)))
-    .sort((a, b) => (b.camMove ? 1 : 0) - (a.camMove ? 1 : 0));
+  return (lib.items || []).filter(x => (lib.cat === 'all' || (lib.cat === 'cam' ? LIB_RANK[libMode(x)] > 1 : x.category === lib.cat)) && (!q || hit(x)))
+    .sort((a, b) => LIB_RANK[libMode(b)] - LIB_RANK[libMode(a)]);
 }
 const LIB_CREDIT = 'Public Domain (Unlicense) · free-exercise-db';
 function libCard(x) {
   return `<button type="button" class="lib-card" data-lib="${escapeHtml(x.id)}">` +
     `<div class="lib-img">${x.images[0] ? fedbImg(x.images[0]) : ''}</div>` +
     `<div class="lib-info"><b>${escapeHtml(libName(x))}</b>${lib.lang === 'th' ? `<i class="lib-en">${escapeHtml(x.name)}</i>` : ''}<span>${escapeHtml(libMuscles(x).join(', '))}</span>` +
-    (x.camMove ? `<em class="lib-cam">นับด้วยกล้องได้ · ${EX_INFO[x.camMove].th}</em>` : '') +
+    libBadge(x) +
     `<small>${LIB_CREDIT}</small></div></button>`;
 }
 function renderLibrary(translate = true) {
@@ -2706,7 +3062,7 @@ function openLib(id) {
     `<p class="note">${lib.lang === 'th' ? 'กล้ามเนื้อหลัก' : 'Primary muscles'}: ${escapeHtml(libMuscles(x).join(', ') || '-')}</p>` +
     `<ol class="exp-steps" id="lib-steps">${detailSteps.map(d => `<li>${escapeHtml(d)}</li>`).join('')}</ol>` +
     `<p class="exp-credit">${LIB_CREDIT}</p>` +
-    (x.camMove ? `<button type="button" class="btn primary" id="lib-train" data-move="${x.camMove}">ฝึกท่านี้ (นับด้วยกล้อง) ›</button>` : '<p class="note">ท่านี้ใช้ดูเป็นความรู้ กล้องยังนับไม่ได้ จึงไม่มี XP</p>') +
+    libAction(x) +
     `<button type="button" class="btn" id="lib-close">ปิด</button></div>`;
   $('lib-detail').hidden = false;
   modalOpen($('lib-detail'), $('lib-close'));
@@ -2728,7 +3084,12 @@ document.addEventListener('click', ev => {
   if (lg) { lib.lang = lg.dataset.liblang; try { localStorage.setItem('dailypick_liblang', lib.lang); } catch (e) { /* ไม่เป็นไร */ } renderLibrary(); return; }
   const card = t.closest('.lib-card');
   if (card) { openLib(card.dataset.lib); return; }
-  if (t.closest('#lib-train')) { const mv = t.closest('#lib-train').dataset.move; closeLib(); trainingMode = 'camera'; location.hash = 'workout'; setMove(mv); return; }
+  if (handClick(t)) return;
+  if (t.closest('#lib-train')) {
+    const d = t.closest('#lib-train').dataset;
+    let mv = d.move;
+    if (d.libmove) { const x = lib.items.find(i => i.id === d.libmove); rememberLibName(x); saveState(); mv = libMove(x.id, libName(x)); }
+    closeLib(); trainingMode = 'camera'; location.hash = 'workout'; setMove(mv); return; }
   if (t.closest('#lib-close') || t.id === 'lib-detail') closeLib();
 });
 $('lib-q').addEventListener('input', ev => { lib.q = ev.target.value; lib.shown = 40; renderLibrary(); });

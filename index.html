@@ -87,6 +87,7 @@
     <!-- โหมดกล้องนับท่า: MediaPipe Pose -->
     <div class="mode" id="mode-camera">
       <div class="chips" id="cam-moves" role="group" aria-label="ท่า"></div>
+      <p class="cam-now" id="cam-now" hidden></p>
       <p class="note" id="cam-howto"></p>
       <div class="stage idle" id="cam-stage">
         <div class="cam-idle">
@@ -104,14 +105,15 @@
         <div class="stage-msg" id="cam-msg" hidden></div>
       </div>
       <p class="feedback" id="cam-feedback"></p>
+      <ul class="cam-parts" id="cam-parts" aria-label="ส่วนของร่างกายที่กล้องเห็น" hidden></ul>
       <div class="repstats" id="cam-repstats"></div>
-      <a class="qall" href="#lab">บันทึกเป็นผลทดสอบความแม่นยำ ›</a>
+      <a class="qall" id="cam-lablink" href="#lab">บันทึกเป็นผลทดสอบความแม่นยำ ›</a>
       <div class="row">
         <button class="btn" id="cam-flip" type="button" hidden>สลับกล้อง</button>
         <button class="btn" id="cam-finish" type="button" hidden>จบและบันทึก</button>
         <label class="btn filebtn" id="cam-videobtn">นับจากวิดีโอ<input id="cam-file" type="file" accept="video/*" hidden></label>
       </div>
-      <p class="note">นับเฉพาะครั้งที่ทำถึง 100% ครั้งที่ไม่สุดจะแยกนับไว้ ครั้งแรกต้องใช้อินเทอร์เน็ตโหลดโมเดล (ประมาณ 6 MB) ผลขึ้นกับมุมกล้องและแสง</p>
+      <p class="note" id="cam-note">นับเฉพาะครั้งที่ทำถึง 100% ครั้งที่ไม่สุดจะแยกนับไว้ ครั้งแรกต้องใช้อินเทอร์เน็ตโหลดโมเดล (ประมาณ 9 MB) ผลขึ้นกับมุมกล้องและแสง</p>
     </div>
 
     <!-- โหมดนับก้าว (เดิน/วิ่ง) ด้วยเซนเซอร์มือถือ -->
@@ -421,7 +423,7 @@
       <details><summary>17. ปัญหาที่พบบ่อย</summary>
         <dl>
           <dt>เปิดกล้องไม่ได้</dt><dd>ต้องเปิดแอปผ่านลิงก์ https และกดอนุญาตกล้อง ถ้าเคยกดปฏิเสธ ให้เปิดสิทธิ์กล้องในการตั้งค่าเบราว์เซอร์</dd>
-          <dt>โหลดโมเดลท่าทางไม่ได้</dt><dd>ครั้งแรกต้องต่ออินเทอร์เน็ต (ประมาณ 6 MB)</dd>
+          <dt>โหลดโมเดลท่าทางไม่ได้</dt><dd>ครั้งแรกต้องต่ออินเทอร์เน็ต (ประมาณ 9 MB)</dd>
           <dt>นับไม่ตรง</dt><dd>ตรวจว่ากล้องเห็นข้อต่อตามวิธีของท่านั้นครบ ใช้มุมด้านข้างสำหรับวิดพื้น Squat ซิทอัพ และ Plank และเพิ่มแสง</dd>
           <dt>ข้อมูลหาย</dt><dd>ข้อมูลอยู่ในเบราว์เซอร์ ถ้าล้างประวัติ ใช้โหมดไม่ระบุตัวตน หรือเปลี่ยนเครื่อง ข้อมูลจะไม่ตามไป</dd>
         </dl></details>
@@ -561,7 +563,9 @@
     <div class="set-group">
       <div class="set-row"><label for="set-facing">กล้องเริ่มต้น</label>
         <select id="set-facing"><option value="user">กล้องหน้า</option><option value="environment">กล้องหลัง</option></select></div>
-      <label class="sw"><span>แสดงเส้นโครงร่างบนภาพ<small>ปิดได้ถ้าเครื่องช้า ระบบยังนับท่าตามปกติ</small></span><input type="checkbox" id="set-skel"><i aria-hidden="true"></i></label>
+      <div class="set-row"><label for="set-cammodel">โมเดลจับท่า</label>
+        <select id="set-cammodel"><option value="lite">เร็ว (ประมาณ 6 MB)</option><option value="full">แม่นยำ (ประมาณ 9 MB)</option><option value="heavy">ละเอียดสุด (ประมาณ 30 MB)</option></select></div>
+      <label class="sw"><span>แสดงเส้นและชื่อแขนขาบนภาพ<small>ปิดได้ถ้าเครื่องช้า ระบบยังนับท่าตามปกติ</small></span><input type="checkbox" id="set-skel"><i aria-hidden="true"></i></label>
     </div>
 
     <h2 class="sec">ติดตั้งเป็นแอป</h2>

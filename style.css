@@ -1527,3 +1527,25 @@ html.no-motion :root[data-skin="aurora"] body [data-claim].btn.primary::after, h
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 :is(.topbar .gear, .hq-claim, .seg-btn, .theme-pick) { min-height: 44px; }
 .topbar .gear { min-width: 44px; }
+
+/* ===== คลังท่าใช้กับกล้อง (โหมดทดลอง) และกดนับเอง ===== */
+.lib-cam.try { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--field); }
+.lib-cam.hand { background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1.5px var(--line); }
+.cam-now { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 10px 0 4px; }
+.cam-now[hidden] { display: none; }
+.cam-now b { font: 600 18px/1.35 var(--font-body); }
+.cam-now span { flex-basis: 100%; font-size: 13px; color: var(--muted); }
+.hand-row { display: grid; grid-template-columns: 1fr 1.2fr 2fr; gap: 10px; align-items: center; margin: 10px 0; }
+.hand-row b { text-align: center; font: 700 40px/1 var(--font-display); font-variant-numeric: tabular-nums; }
+.hand-row .btn { margin: 0; min-height: 64px; }
+.hand-box > .btn { width: 100%; }
+
+/* ===== ส่วนของร่างกายที่กล้องเห็น ===== */
+.cam-parts { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.cam-parts[hidden] { display: none; }
+.cam-parts li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 14px; color: var(--muted); border: 1px solid var(--line); border-radius: 10px; }
+.cam-parts li.on { color: var(--ink); }
+.cam-parts li:not(.on) { border-style: dashed; }
+.cam-parts i { width: 12px; height: 12px; border-radius: 4px; flex: none; }
+.cam-parts li:not(.on) i { opacity: .35; }
+.cam-parts span { margin-left: auto; font-size: 12px; }

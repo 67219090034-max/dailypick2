@@ -1,8 +1,8 @@
 /* Daily Pick service worker: เปิดได้แม้ไม่มีอินเทอร์เน็ต
    - หน้าแอป (index.html): ลองโหลดใหม่จากเน็ตก่อน ถ้าไม่มีเน็ตใช้ของที่เก็บไว้ (ได้เวอร์ชันล่าสุดเสมอเมื่อออนไลน์)
    - ไฟล์อื่น (ไอคอน คำแปล ฟอนต์ โมเดลกล้อง รูปท่า): ใช้ของที่เก็บไว้ทันที แล้วอัปเดตเบื้องหลัง */
-const SHELL = 'dailypick-shell-v4';
-const RUNTIME = 'dailypick-runtime-v4';
+const SHELL = 'dailypick-shell-v6';
+const RUNTIME = 'dailypick-runtime-v6';
 const SHELL_FILES = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest', './exercises-th.json',
   './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png'];
 
